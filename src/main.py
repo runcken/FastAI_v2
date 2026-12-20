@@ -1,16 +1,50 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
+EXAMPLE_FILE = Path(__file__).resolve().parent.parent / "sites/example.html"
 
 api_router = APIRouter(prefix="/frontend-api")
+
+
+class UserDetailsResponse(BaseModel):
+    profileId: int
+    email: str
+    username: str
+    registeredAt: str
+    isActive: bool = True
+    updatedAt: str
+
+
+class CreateSiteRequest(BaseModel):
+    title: str | None = None
+    prompt: str
+
+
+class SiteGenerationRequest(BaseModel):
+    prompt: str
+
+
+class SiteResponse(BaseModel):
+    id: int
+    title: str
+    htmlCodeUrl: str
+    htmlCodeDownloadUrl: str
+    screenshotUrl: str
+    prompt: str
+    createdAt: str
+    updatedAt: str
+
+
+class GeneratedSitesResponse(BaseModel):
+    sites: list[SiteResponse]
 
 
 @api_router.get("/hello")
@@ -18,131 +52,107 @@ async def hello():
     return {"message": "Привет из бекенда!"}
 
 
-user_data = {
-    "email": "example@example.com",
-    "isActive": True,
-    "profileId": "1",
-    "registeredAt": "2025-06-15T18:29:56+00:00",
-    "updatedAt": "2025-06-15T18:29:56+00:00",
-    "username": "runcken",
-}
-
-
-class UserPublicProfile(BaseModel):
-    email: str
-    profileId: str
-    username: str
-    isActive: bool = True
-    registeredAt: str
-    updatedAt: str
-
-
-@api_router.get("/users/me")
-async def users_me(request: Request):
-    return UserPublicProfile(**user_data)
-
-
-class SiteCreateRequest(BaseModel):
-    title: str
-    prompt: str
-
-
-class SiteCreateResponse(BaseModel):
-    createdAt: str
-    htmlCodeDownloadUrl: str
-    htmlCodeUrl: str
-    id: str
-    prompt: str
-    screenshotUrl: str
-    title: str
-    updatedAt: str
-
-
-@api_router.post("/sites/create", response_model=SiteCreateResponse)
-async def create_site(payload: SiteCreateRequest):
-    return SiteCreateResponse(
-       createdAt="2026-12-12T12:12:12+00:00",
-       htmlCodeDownloadUrl="http://example.com/media/index.html?response-content-disposition=attachment",
-       htmlCodeUrl="http://example.com/media/index.html",
-       id="001",
-       prompt="Сайт любителей играть в домино",
-       screenshotUrl="http://example.com/media/index.png",
-       title="Фан клуб Домино",
-       updatedAt="2026-12-12T14:12:12+00:00",
+@api_router.get("/users/me", response_model=UserDetailsResponse)
+async def users_me():
+    return UserDetailsResponse(
+        profileId=1,
+        email="runcken@gmail.com",
+        username="runcken",
+        registeredAt="2025-06-15T18:29:56+00:00",
+        updatedAt="2026-06-15T18:29:56+00:00",
+        isActive=True,
     )
 
 
-EXAMPLE_FILE = Path(__file__).resolve().parent.parent / "sites/example.html"
+@api_router.post("/sites/create", response_model=SiteResponse)
+async def create_site(payload: CreateSiteRequest):
+    now = datetime.now(timezone.utc).isoformat()
+    return SiteResponse(
+        id=1,
+        title=payload.title or payload.prompt[:30],
+        prompt=payload.prompt,
+        createdAt=now,
+        updatedAt=now,
+        htmlCodeUrl="http://127.0.0.1:8000/frontend-api/sites/1/html",
+        htmlCodeDownloadUrl="http://127.0.0.1:8000/frontend-api/sites/1/html?download=1",
+        screenshotUrl="http://127.0.0.1:8000/assets/code-CfgZ_KzN.jpg",
+    )
 
 
 async def file_streamer(path: Path, chunk_size: int = 1024):
     with path.open("rb") as f:
         while chunk := f.read(chunk_size):
             yield chunk
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.2)
 
 
 @api_router.post("/sites/{site_id}/generate")
-async def generate_site(site_id: str):
+async def generate_site(site_id: int, payload: SiteGenerationRequest | None = None):
     if not EXAMPLE_FILE.exists():
         raise HTTPException(status_code=500, detail="example.html not found")
     return StreamingResponse(
         file_streamer(EXAMPLE_FILE),
         media_type="text/html; charset=utf-8",
-        headers={"X-Site-Id": site_id},
+        headers={"X-Site-Id": str(site_id)},
     )
 
 
-@api_router.get("/sites/my", response_model=list[SiteCreateResponse])
-async def get_my_sites():
-    now = datetime.now(timezone.utc)
-
-    def iso(dt: datetime) -> str:
-        return dt.isoformat()
-
-    return [
-        SiteCreateResponse(
-            id="001",
-            title="Фан клуб Домино",
-            prompt="Сайт любителей играть в домино",
-            htmlCodeUrl="http://127.0.0.1:8000/frontend-api/sites/001",
-            htmlCodeDownloadUrl="http://127.0.0.1:8000/frontend-api/sites/001?download=1",
-            screenshotUrl="http://example.com/media/001.png",
-            createdAt=iso(now - timedelta(days=5)),
-            updatedAt=iso(now - timedelta(hours=3)),
-        ),
-        SiteCreateResponse(
-            id="002",
-            title="Кофейня «Утро»",
-            prompt="Лендинг для кофейни с меню и картой",
-            htmlCodeUrl="http://127.0.0.1:8000/frontend-api/sites/002",
-            htmlCodeDownloadUrl="http://127.0.0.1:8000/frontend-api/sites/002?download=1",
-            screenshotUrl="http://example.com/media/002.png",
-            createdAt=iso(now - timedelta(days=14)),
-            updatedAt=iso(now - timedelta(days=2)),
-        ),
-        SiteCreateResponse(
-            id="003",
-            title="Портфолио фотографа",
-            prompt="Минималистичное портфолио с галереей",
-            htmlCodeUrl="http://127.0.0.1:8000/frontend-api/sites/003",
-            htmlCodeDownloadUrl="http://127.0.0.1:8000/frontend-api/sites/003?download=1",
-            screenshotUrl="http://example.com/media/003.png",
-            createdAt=iso(now - timedelta(hours=12)),
-            updatedAt=iso(now - timedelta(hours=12)),
-        ),
-    ]
+@api_router.get("/sites/my", response_model=GeneratedSitesResponse)
+async def my_sites():
+    now = datetime.now(timezone.utc).isoformat()
+    return GeneratedSitesResponse(
+        sites=[
+            SiteResponse(
+                id=1,
+                title="Фан клуб Домино",
+                prompt="Сайт любителей играть в домино",
+                createdAt=now,
+                updatedAt=now,
+                htmlCodeUrl="http://127.0.0.1:8000/frontend-api/sites/1/html",
+                htmlCodeDownloadUrl="http://127.0.0.1:8000/frontend-api/sites/1/html?download=1",
+                screenshotUrl="http://127.0.0.1:8000/assets/code-CfgZ_KzN.jpg",
+            ),
+            SiteResponse(
+                id=2,
+                title="Кофейня «Утро»",
+                prompt="Лендинг для кофейни",
+                createdAt=now,
+                updatedAt=now,
+                htmlCodeUrl="http://127.0.0.1:8000/frontend-api/sites/2/html",
+                htmlCodeDownloadUrl="http://127.0.0.1:8000/frontend-api/sites/2/html?download=1",
+                screenshotUrl="http://127.0.0.1:8000/assets/code-CfgZ_KzN.jpg",
+            ),
+        ],
+    )
 
 
-@api_router.get("/sites/{site_id}")
-async def get_site(site_id: str):
+@api_router.get("/sites/{site_id}/html")
+async def get_site_html(site_id: int, download: bool = False):
     if not EXAMPLE_FILE.exists():
         raise HTTPException(status_code=404, detail="example.html not found")
+    if download:
+        return FileResponse(
+            EXAMPLE_FILE,
+            media_type="text/html; charset=utf-8",
+            filename=f"site-{site_id}.html",
+        )
+    return FileResponse(
+        EXAMPLE_FILE,
+        media_type="text/html; charset=utf-8")
 
-    return StreamingResponse(
-        file_streamer(EXAMPLE_FILE),
-        media_type="text/html; charset=utf-8",
-        headers={"X-Site-Id": site_id},
+
+@api_router.get("/sites/{site_id}", response_model=SiteResponse)
+async def get_site(site_id: int):
+    now = datetime.now(timezone.utc).isoformat()
+    return SiteResponse(
+        id=site_id,
+        title=f"Сайт {site_id}",
+        prompt="Заглушка",
+        createdAt=now,
+        updatedAt=now,
+        htmlCodeUrl=f"http://127.0.0.1:8000/frontend-api/sites/{site_id}/html",
+        htmlCodeDownloadUrl=f"http://127.0.0.1:8000/frontend-api/sites/{site_id}/html?download=1",
+        screenshotUrl="http://127.0.0.1:8000/assets/code-CfgZ_KzN.jpg",
     )
 
 

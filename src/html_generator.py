@@ -27,6 +27,9 @@ _session = aioboto3.Session()
 _s3_config = Config(
     signature_version="s3v4",
     s3={"addressing_style": "path"},
+    connect_timeout=settings.MINIO.CONNECT_TIMEOUT,
+    read_timeout=settings.MINIO.READ_TIMEOUT,
+    max_pool_connections=settings.MINIO.MAX_POOL_CONNECTIONS,
 )
 
 
@@ -61,7 +64,12 @@ async def ensure_bucket() -> None:
                 raise
 
 
-async def upload_html_to_minio(html_code: str, object_name: str = "index.html") -> str:
+async def upload_html_to_minio(
+    html_code: str,
+    object_name: str = "index.html",
+    *,
+    disposition: str = "inline",
+) -> str:
     await ensure_bucket()
     data = html_code.encode("utf-8")
     async with _s3_client_cm() as s3:
@@ -70,9 +78,41 @@ async def upload_html_to_minio(html_code: str, object_name: str = "index.html") 
             Key=object_name,
             Body=data,
             ContentType="text/html; charset=utf-8",
-            ContentDisposition='inline; filename="index.html"',
+            ContentDisposition=f'{disposition}; filename="index.html"',
         )
     return object_name
+
+
+async def ensure_screenshot_placeholder() -> None:
+    key = "screenshot.jpg"
+
+    async with _s3_client_cm() as s3:
+        try:
+            await s3.head_object(Bucket=settings.MINIO.BUCKET, Key=key)
+            return
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "")
+            if code not in {"404", "NoSuchKey", "NoSuchBucket"}:
+                raise
+
+    placeholder = (
+        Path(__file__).resolve().parent.parent / "frontend" / "assets" / "code-CfgZ_KzN.jpg"
+    )
+    if not placeholder.exists():
+        logger.warning("Плейсхолдер скриншота не найден: %s", placeholder)
+        return
+
+    await ensure_bucket()
+    data = placeholder.read_bytes()
+    async with _s3_client_cm() as s3:
+        await s3.put_object(
+            Bucket=settings.MINIO.BUCKET,
+            Key=key,
+            Body=data,
+            ContentType="image/jpeg",
+            ContentDisposition='inline; filename="screenshot.jpg"',
+        )
+    logger.info("Загружена заглушка скриншота в бакет: %s", key)
 
 
 def _guess_image_content_type(url: str) -> str:
@@ -105,6 +145,7 @@ async def upload_image_to_minio(image_url: str) -> str:
             Body=data,
             ContentType=content_type,
             ContentDisposition=f'inline; filename="{filename}"',
+            CacheControl="no-cache, no-store, no-revalidate",
         )
     return object_name
 
@@ -190,9 +231,10 @@ async def generate_html(prompt: str, *, on_chunk=None) -> tuple[str, str]:
 
     INDEX_FILE.write_text(html_code, encoding="utf-8")
 
-    object_name = await upload_html_to_minio(html_code)
+    await upload_html_to_minio(html_code, "index.html", disposition="inline")
+    await upload_html_to_minio(html_code, "download/index.html", disposition="attachment")
 
-    return page.title, object_name
+    return page.title, "index.html"
 
 
 async def stream_generate_html(prompt: str):

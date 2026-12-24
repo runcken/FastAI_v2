@@ -29,6 +29,9 @@ class MinioSettings(BaseSettings):
     BUCKET: str
     REGION: str
     SECURE: bool = False
+    CONNECT_TIMEOUT: int
+    READ_TIMEOUT: int
+    MAX_POOL_CONNECTIONS: int
 
 
 class Settings(BaseSettings):

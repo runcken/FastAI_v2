@@ -41,3 +41,57 @@ $ fastapi dev src/main.py
 - Swagger: http://127.0.0.1:8000/docs
 
 
+## Minio
+
+### Установка и запуск
+
+```shell
+# скачать и сделать исполняемым
+$ wget https://dl.min.io/server/minio/release/linux-amd64/minio -O minio
+chmod +x minio
+
+# запустить
+$ ./minio server ~/minio-data --console-address ":9001"
+```
+
+Получите логин (MINIO_ACCESS_KEY в .env) и пароль (MINIO_SECRET_KEY в .env).
+
+### Настройка бакета и публичного доступа
+
+После запуска MinIO создайте бакет sites и разрешите анонимное чтение. Это можно сделать через веб-консоль(https"//localhost:9001) или через MinIO Client:
+
+```shell
+# подключить alias
+$ mc alias set local http://localhost:9000 minioadmin minioadmin
+
+# создать бакет
+$ mc mb --ignore-existing local/sites
+
+# разрешить публичное чтение (необходимо для ссылок из бакета)
+$ mc anonymous set download local/sites
+```
+
+Сгенерированный файл необходимо загрузить в бакет сначала вручную.
+
+Настройки для MinIO в .env:
+
+- MINIO__ENDPOINT=localhost:9000
+- MINIO__ACCESS_KEY=ваш логин
+- MINIO__SECRET_KEY=ваш пароль
+- MINIO__BUCKET=sites
+- MINIO__REGION=auto
+- MINIO__SECURE=False
+- MINIO__CONNECT_TIMEOUT=5
+- MINIO__READ_TIMEOUT=10
+- MINIO__MAX_POOL_CONNECTIONS=10
+
+Примеры публичных адресов для файлов в бакете
+
+- http://localhost:9000/bucket-name/index.htm
+- http://localhost:9000/bucket-name/index.png
+
+
+
+
+
+

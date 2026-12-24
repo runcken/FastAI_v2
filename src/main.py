@@ -10,7 +10,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from env_settings import settings
-from html_generator import get_html_from_minio, stream_generate_html
+from html_generator import (
+    ensure_bucket,
+    ensure_screenshot_placeholder,
+    get_html_from_minio,
+    public_url,
+    stream_generate_html,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -80,19 +86,17 @@ _sites_meta: dict[int, dict] = {}
 
 @api_router.post("/sites/create", response_model=SiteResponse, status_code=201)
 async def create_site(payload: CreateSiteRequest):
-    site_id = next(_site_id_counter)
     now = datetime.now(timezone.utc).isoformat()
     title = payload.title or payload.prompt[:30]
-    _sites_meta[site_id] = {"title": title, "prompt": payload.prompt, "createdAt": now}
     return SiteResponse(
-        id=site_id,
+        id=1,
         title=title,
         prompt=payload.prompt,
         createdAt=now,
         updatedAt=now,
-htmlCodeUrl=f"http://127.0.0.1:8000/frontend-api/sites/{site_id}/html",
-htmlCodeDownloadUrl=f"http://127.0.0.1:8000/frontend-api/sites/{site_id}/html?download=1",
-screenshotUrl="http://127.0.0.1:8000/assets/code-CfgZ_KzN.jpg",
+        htmlCodeUrl=public_url("index.html"),
+        htmlCodeDownloadUrl=public_url("download/index.html"),
+        screenshotUrl=public_url("screenshot.jpg"),
     )
 
 
@@ -113,23 +117,13 @@ async def my_sites():
         sites=[
             SiteResponse(
                 id=1,
-                title="Фан клуб Домино",
-                prompt="Сайт любителей играть в домино",
+                title="Мой сайт",
+                prompt="",
                 createdAt=now,
                 updatedAt=now,
-htmlCodeUrl="http://127.0.0.1:8000/frontend-api/sites/1/html",
-htmlCodeDownloadUrl="http://127.0.0.1:8000/frontend-api/sites/1/html?download=1",
-screenshotUrl="http://127.0.0.1:8000/assets/code-CfgZ_KzN.jpg",
-            ),
-            SiteResponse(
-                id=2,
-                title="Кофейня «Утро»",
-                prompt="Лендинг для кофейни",
-                createdAt=now,
-                updatedAt=now,
-htmlCodeUrl="http://127.0.0.1:8000/frontend-api/sites/2/html",
-htmlCodeDownloadUrl="http://127.0.0.1:8000/frontend-api/sites/2/html?download=1",
-screenshotUrl="http://127.0.0.1:8000/assets/code-CfgZ_KzN.jpg",
+                htmlCodeUrl=public_url("index.html"),
+                htmlCodeDownloadUrl=public_url("download/index.html"),
+                screenshotUrl=public_url("screenshot.jpg"),
             ),
         ],
     )
@@ -159,22 +153,23 @@ async def get_site_html(site_id: int, download: bool = False):
 @api_router.get("/sites/{site_id}", response_model=SiteResponse)
 async def get_site(site_id: int):
     now = datetime.now(timezone.utc).isoformat()
-    meta = _sites_meta.get(site_id, {})
     return SiteResponse(
         id=site_id,
         title=f"Сайт {site_id}",
-        prompt=meta.get("prompt", ""),
+        prompt="",
         createdAt=now,
         updatedAt=now,
-htmlCodeUrl=f"http://127.0.0.1:8000/frontend-api/sites/{site_id}/html",
-htmlCodeDownloadUrl=f"http://127.0.0.1:8000/frontend-api/sites/{site_id}/html?download=1",
-screenshotUrl="http://127.0.0.1:8000/assets/code-CfgZ_KzN.jpg",
+        htmlCodeUrl=public_url("index.html"),
+        htmlCodeDownloadUrl=public_url("download/index.html"),
+        screenshotUrl=public_url("screenshot.jpg"),
     )
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Settings loaded:\n%s", settings.model_dump_json(indent=2))
+    await ensure_bucket()
+    await ensure_screenshot_placeholder()
     yield
 
 

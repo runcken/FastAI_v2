@@ -20,6 +20,17 @@ class UnsplashSettings(BaseSettings):
     TIMEOUT: int | None = Field(default=10, gt=0)
 
 
+class MinioSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    ENDPOINT: str
+    ACCESS_KEY: SecretStr
+    SECRET_KEY: SecretStr
+    BUCKET: str
+    REGION: str
+    SECURE: bool = False
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
@@ -31,6 +42,7 @@ class Settings(BaseSettings):
     DEBUG: bool = Field(default_factory=ENV_FILE.exists)
     DEEPSEEK: DeepSeekSettings
     UNSPLASH: UnsplashSettings
+    MINIO: MinioSettings
 
 
 try:

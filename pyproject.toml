@@ -5,9 +5,12 @@ description = "FastAI Site Generator."
 readme = "README.md"
 requires-python = "==3.13.*"
 dependencies = [
+    "aioboto3>=15.5.0",
     "editorconfig-checker==3.2.1",
     "fastapi[standard]==0.115.12",
+    "furl>=2.1.4",
     "html-page-generator",
+    "minio>=7.2.20",
     "pre-commit>=4.3.0",
     "pydantic-settings>=2.16.4",
     "ruff==0.11.13",

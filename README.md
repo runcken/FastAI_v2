@@ -85,10 +85,19 @@ $ mc anonymous set download local/sites
 - MINIO__READ_TIMEOUT=10
 - MINIO__MAX_POOL_CONNECTIONS=10
 
+Настройки для Gotenberg в .env
+
+- GOTENBERG__URL=https://demo.gotenberg.dev
+- GOTENBERG__WIDTH=1200
+- GOTENBERG__FORMAT=png
+- GOTENBERG__MAX_CONNECTIONS=5
+- GOTENBERG__TIMEOUT=40
+- GOTENBERG__WAIT_DELAY=8
+
 Примеры публичных адресов для файлов в бакете
 
-- http://localhost:9000/bucket-name/index.htm
-- http://localhost:9000/bucket-name/index.png
+- http://localhost:9000/sites/index.htm
+- http://localhost:9000/sites/index.png
 
 
 

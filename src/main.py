@@ -1,7 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from itertools import count
 from pathlib import Path
 
 from fastapi import APIRouter, FastAPI, HTTPException
@@ -12,7 +11,6 @@ from pydantic import BaseModel
 from env_settings import settings
 from html_generator import (
     ensure_bucket,
-    ensure_screenshot_placeholder,
     get_html_from_minio,
     public_url,
     stream_generate_html,
@@ -22,6 +20,16 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+for name in (
+    "httpx",
+    "httpcore",
+    "langchain",
+    "langchain_core",
+    "langchain_openai",
+    "openai",
+    "urllib3",
+):
+    logging.getLogger(name).setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -80,10 +88,6 @@ async def users_me():
     )
 
 
-_site_id_counter = count(start=1)
-_sites_meta: dict[int, dict] = {}
-
-
 @api_router.post("/sites/create", response_model=SiteResponse, status_code=201)
 async def create_site(payload: CreateSiteRequest):
     now = datetime.now(timezone.utc).isoformat()
@@ -96,7 +100,7 @@ async def create_site(payload: CreateSiteRequest):
         updatedAt=now,
         htmlCodeUrl=public_url("index.html"),
         htmlCodeDownloadUrl=public_url("download/index.html"),
-        screenshotUrl=public_url("screenshot.jpg"),
+        screenshotUrl=public_url(f"screenshot.{settings.GOTENBERG.FORMAT.lower()}"),
     )
 
 
@@ -123,7 +127,7 @@ async def my_sites():
                 updatedAt=now,
                 htmlCodeUrl=public_url("index.html"),
                 htmlCodeDownloadUrl=public_url("download/index.html"),
-                screenshotUrl=public_url("screenshot.jpg"),
+                screenshotUrl=public_url(f"screenshot.{settings.GOTENBERG.FORMAT.lower()}"),
             ),
         ],
     )
@@ -161,7 +165,7 @@ async def get_site(site_id: int):
         updatedAt=now,
         htmlCodeUrl=public_url("index.html"),
         htmlCodeDownloadUrl=public_url("download/index.html"),
-        screenshotUrl=public_url("screenshot.jpg"),
+        screenshotUrl=public_url(f"screenshot.{settings.GOTENBERG.FORMAT.lower()}"),
     )
 
 
@@ -169,7 +173,6 @@ async def get_site(site_id: int):
 async def lifespan(app: FastAPI):
     logger.info("Settings loaded:\n%s", settings.model_dump_json(indent=2))
     await ensure_bucket()
-    await ensure_screenshot_placeholder()
     yield
 
 

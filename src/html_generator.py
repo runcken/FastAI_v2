@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import uuid
 from pathlib import Path
 
 import aioboto3
@@ -79,40 +80,9 @@ async def upload_html_to_minio(
             Body=data,
             ContentType="text/html; charset=utf-8",
             ContentDisposition=f'{disposition}; filename="index.html"',
+            CacheControl="no-store, no-cache, must-revalidate",
         )
     return object_name
-
-
-async def ensure_screenshot_placeholder() -> None:
-    key = "screenshot.jpg"
-
-    async with _s3_client_cm() as s3:
-        try:
-            await s3.head_object(Bucket=settings.MINIO.BUCKET, Key=key)
-            return
-        except ClientError as e:
-            code = e.response.get("Error", {}).get("Code", "")
-            if code not in {"404", "NoSuchKey", "NoSuchBucket"}:
-                raise
-
-    placeholder = (
-        Path(__file__).resolve().parent.parent / "frontend" / "assets" / "code-CfgZ_KzN.jpg"
-    )
-    if not placeholder.exists():
-        logger.warning("Плейсхолдер скриншота не найден: %s", placeholder)
-        return
-
-    await ensure_bucket()
-    data = placeholder.read_bytes()
-    async with _s3_client_cm() as s3:
-        await s3.put_object(
-            Bucket=settings.MINIO.BUCKET,
-            Key=key,
-            Body=data,
-            ContentType="image/jpeg",
-            ContentDisposition='inline; filename="screenshot.jpg"',
-        )
-    logger.info("Загружена заглушка скриншота в бакет: %s", key)
 
 
 def _guess_image_content_type(url: str) -> str:
@@ -145,7 +115,67 @@ async def upload_image_to_minio(image_url: str) -> str:
             Body=data,
             ContentType=content_type,
             ContentDisposition=f'inline; filename="{filename}"',
-            CacheControl="no-cache, no-store, no-revalidate",
+            CacheControl="no-cache, no-store, must-revalidate",
+        )
+    return object_name
+
+
+async def generate_screenshot(html_code: str) -> bytes | None:
+    limits = httpx.Limits(max_connections=settings.GOTENBERG.MAX_CONNECTIONS)
+    try:
+        async with httpx.AsyncClient(
+            base_url=settings.GOTENBERG.URL,
+            timeout=settings.GOTENBERG.TIMEOUT,
+            limits=limits,
+        ) as client:
+            response = await client.post(
+                "/forms/chromium/screenshot/html",
+                files={
+                    "index.html": (
+                        "index.html",
+                        html_code.encode("utf-8"),
+                        "text/html",
+                    ),
+                },
+                data={
+                    "width": str(settings.GOTENBERG.WIDTH),
+                    "format": settings.GOTENBERG.FORMAT,
+                    "waitDelay": f"{settings.GOTENBERG.WAIT_DELAY}s",
+                },
+            )
+            response.raise_for_status()
+            return response.content
+    except httpx.HTTPStatusError as e:
+        logger.error(
+            "Gotenberg вернул ошибку %s: %s",
+            e.response.status_code,
+            e.response.text,
+        )
+        return None
+    except httpx.HTTPError as e:
+        logger.exception("Gotenberg недоступен: %s", e)
+        return None
+
+
+async def upload_screenshot_to_minio(screenshot_bytes: bytes) -> str:
+    fmt = settings.GOTENBERG.FORMAT.lower()
+    content_type = {
+        "png": "image/png",
+        "jpeg": "image/jpeg",
+        "jpg": "image/jpeg",
+        "webp": "image/webp",
+    }.get(fmt, "image/png")
+    object_name = f"screenshot.{fmt}"
+
+    await ensure_bucket()
+    async with _s3_client_cm() as s3:
+        await s3.put_object(
+            Bucket=settings.MINIO.BUCKET,
+            Key=object_name,
+            Body=screenshot_bytes,
+            ContentType=content_type,
+            ContentDisposition=f'inline; filename="{object_name}"',
+            CacheControl="no-store, no-cache, must-revalidate",
         )
     return object_name
 
@@ -217,10 +247,9 @@ async def generate_html(prompt: str, *, on_chunk=None) -> tuple[str, str]:
         AsyncUnsplashClient.setup(unsplash_key, timeout=unsplash_timeout),
         AsyncDeepseekClient.setup(deepseek_key),
     ):
-        generator = AsyncPageGenerator(debug_mode=settings.DEBUG)
+        generator = AsyncPageGenerator(debug_mode=False)
 
         async for chunk in generator(prompt):
-            logger.debug("chunk type=%s repl=%r", type(chunk).__name__, chunk)
             text = _as_text(chunk)
             if on_chunk is not None:
                 await on_chunk(text)
@@ -234,32 +263,75 @@ async def generate_html(prompt: str, *, on_chunk=None) -> tuple[str, str]:
     await upload_html_to_minio(html_code, "index.html", disposition="inline")
     await upload_html_to_minio(html_code, "download/index.html", disposition="attachment")
 
+    screenshot_bytes = await generate_screenshot(html_code)
+    if screenshot_bytes:
+        await upload_screenshot_to_minio(screenshot_bytes)
+    else:
+        logger.warning("Скриншот не сгенерирован, screenshotUrl может быть битым")
+
     return page.title, "index.html"
 
 
+_active_generation: dict[str, asyncio.Task] = {}
+
+
+async def _run_generation(
+    job_id: str,
+    prompt: str,
+    queue: asyncio.Queue[str | None],
+    on_chunk,
+) -> None:
+    try:
+        title, object_name = await generate_html(prompt, on_chunk=on_chunk)
+        await queue.put(f"\n<!-- SAVED: {object_name} | TITLE: {title} -->")
+    except asyncio.CancelledError:
+        logger.info("Генерация job_id=%s отменена", job_id)
+        raise
+    except Exception as e:
+        logger.exception("Генерация job_id=%s упала", job_id)
+        await queue.put(f"\n<!-- ERROR: {e} -->")
+    finally:
+        await queue.put(None)
+        _active_generation.pop(job_id, None)
+        logger.info("Генерация job_id=%s завершена", job_id)
+
+
+async def _drain_queue(queue: asyncio.Queue[str | None]):
+    while True:
+        chunk = await queue.get()
+        if chunk is None:
+            break
+        yield chunk
+
+
 async def stream_generate_html(prompt: str):
+    job_id = uuid.uuid4().hex
     queue: asyncio.Queue[str | None] = asyncio.Queue()
 
     async def on_chunk(chunk: str):
         await queue.put(chunk)
 
-    async def runner():
-        try:
-            title, object_name = await generate_html(prompt, on_chunk=on_chunk)
-            await queue.put(f"\n<!-- SAVED: {object_name} | TITLE: {title} -->")
-        except Exception as e:  # noqa: BLE001
-            logger.exception("Генерация упала")
-            await queue.put(f"\n<!-- ERROR: {e} -->")
-        finally:
-            await queue.put(None)
-
-    task = asyncio.create_task(runner())
+    task = asyncio.create_task(
+        _run_generation(job_id, prompt, queue, on_chunk),
+        name=f"generate-{job_id}",
+    )
+    _active_generation[job_id] = task
+    logger.info("Запущена генерация job_id=%s", job_id)
 
     try:
-        while True:
-            chunk = await queue.get()
-            if chunk is None:
-                break
+        async for chunk in _drain_queue(queue):
             yield chunk
+    except asyncio.CancelledError:
+        logger.info(
+            "Клиент отключился от стрима job_id=%s. Генерация продолжается в фоне.",
+            job_id,
+        )
+        raise
     finally:
-        await task
+        if task.done():
+            logger.info("Стрим job_id=%s завершён", job_id)
+        else:
+            logger.info(
+                "Стрим job_id=%s закрыт, задача всё ещё работает в фоне",
+                job_id,
+            )

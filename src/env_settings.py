@@ -34,6 +34,17 @@ class MinioSettings(BaseSettings):
     MAX_POOL_CONNECTIONS: int
 
 
+class GotenbergSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+    URL: str
+    WIDTH: int
+    FORMAT: str
+    MAX_CONNECTIONS: int
+    TIMEOUT: int
+    WAIT_DELAY: int
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=ENV_FILE,
@@ -46,6 +57,7 @@ class Settings(BaseSettings):
     DEEPSEEK: DeepSeekSettings
     UNSPLASH: UnsplashSettings
     MINIO: MinioSettings
+    GOTENBERG: GotenbergSettings
 
 
 try:
